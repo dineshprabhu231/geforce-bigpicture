@@ -12,10 +12,10 @@ contextBridge.exposeInMainWorld('gfnLauncher', {
   launch: (id) => ipcRenderer.invoke('library:launch', id),
   fetchArtwork: (id) => ipcRenderer.invoke('library:fetchArtwork', id),
   fetchAllArtwork: () => ipcRenderer.invoke('library:fetchAllArtwork'),
+  fetchArtworkOptions: (id) => ipcRenderer.invoke('library:fetchArtworkOptions', id),
+  chooseArtwork: (id, imageUrl) => ipcRenderer.invoke('library:chooseArtwork', id, imageUrl),
   getAutoLaunch: () => ipcRenderer.invoke('settings:getAutoLaunch'),
   setAutoLaunch: (enabled) => ipcRenderer.invoke('settings:setAutoLaunch', enabled),
-  getPrefs: () => ipcRenderer.invoke('settings:getPrefs'),
-  setPrefs: (prefs) => ipcRenderer.invoke('settings:setPrefs', prefs),
   setFullscreen: (enabled) => ipcRenderer.invoke('window:setFullscreen', enabled),
     closeApp: () => ipcRenderer.invoke('window:closeApp'),
 });

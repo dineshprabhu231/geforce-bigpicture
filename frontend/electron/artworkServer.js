@@ -1,20 +1,55 @@
-// Talks to our own small hosted proxy (see the sibling /backend folder)
-// instead of SteamGridDB directly. That server holds the SteamGridDB API
-// key as a secret env var, so people using this app never need to get or
-// paste in their own key.
+// Talks to our own small proxy (see the sibling /backend folder) instead of
+// SteamGridDB directly, so the API key never ships inside the app.
 //
-// Deploy /backend to Railway or Vercel (see backend/README.md) for a real
-// build, then set ARTWORK_SERVER_URL to whatever URL that gives you. In dev
-// mode (npm run dev), if you haven't set it, we default to the backend
-// running locally on :3000 — so `cd backend && npm start` in one terminal
-// and `cd frontend && npm run dev` in another just works out of the box.
-const isDev = process.env.NODE_ENV === 'development';
-const ARTWORK_SERVER_URL =
-  process.env.ARTWORK_SERVER_URL || (isDev ? 'http://localhost:3000' : 'https://REPLACE-WITH-YOUR-DEPLOYED-URL');
+// Where the proxy is:
+//   1. ARTWORK_SERVER_URL, if set (a deployed copy of /backend), else
+//   2. running from source: the app starts /backend itself (localServer.js).
+// An installed build needs option 1.
+const { app, net } = require('electron');
+const { startLocalServer } = require('./localServer');
 
-// Only needed if you set CLIENT_SECRET on the server too — leave both
-// blank to run against an open server.
-const CLIENT_SECRET = process.env.ARTWORK_CLIENT_SECRET || '';
+const REQUEST_TIMEOUT_MS = 20000;
+let localServer;
+
+async function getServer() {
+  const configured = (process.env.ARTWORK_SERVER_URL || '').trim();
+  if (configured) {
+    return { url: configured.replace(/\/+$/, ''), secret: process.env.ARTWORK_CLIENT_SECRET || '' };
+  }
+  if (app.isPackaged) {
+    throw new Error('Artwork server is not set up. Set ARTWORK_SERVER_URL (see README).');
+  }
+  try {
+    localServer = localServer || startLocalServer();
+    return { url: await localServer, secret: process.env.CLIENT_SECRET || '' };
+  } catch (err) {
+    localServer = undefined;
+    console.error('[artwork] could not start local server:', err);
+    throw new Error('Could not start the artwork server. Run "npm install" in the backend folder.');
+  }
+}
+
+// One place for every request, so each failure gets an accurate message.
+async function request(route) {
+  const { url, secret } = await getServer();
+  let res;
+  try {
+    res = await fetch(`${url}${route}`, {
+      headers: secret ? { 'x-app-secret': secret } : {},
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (err) {
+    console.log(`[artwork] could not reach ${url}: ${err.cause?.message || err.message}`);
+    if (!net.isOnline()) throw new Error("You're offline. Check your internet connection.");
+    throw new Error(`Couldn't reach the artwork server at ${url}.`);
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 404 && data) return null; // nothing matched
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || `Artwork server request failed (${res.status})`);
+  }
+  return data;
+}
 
 // GeForce NOW names its shortcuts like "DEATHLOOP® on GeForce NOW" — that
 // suffix and the trademark symbols mean nothing to SteamGridDB and just
@@ -27,33 +62,24 @@ function cleanNameForSearch(name) {
     .trim();
 }
 
-// Looks up a game by name via our artwork server and returns it as a
-// base64 data URL ready to store as `game.image`. Returns null if nothing
-// matched — that's a normal "no artwork found" outcome, not an error.
+// Returns a base64 data URL ready to store as `game.image`, or null if
+// nothing matched.
 async function fetchArtworkForName(name) {
-  const query = cleanNameForSearch(name);
-  const url = `${ARTWORK_SERVER_URL.replace(/\/$/, '')}/artwork?name=${encodeURIComponent(query)}`;
-  console.log(`[artwork] requesting: ${url}`);
+  const data = await request(`/artwork?name=${encodeURIComponent(cleanNameForSearch(name))}`);
+  return data ? data.image : null;
+}
 
-  let res;
-  try {
-    res = await fetch(url, {
-      headers: CLIENT_SECRET ? { 'x-app-secret': CLIENT_SECRET } : {},
-    });
-  } catch (err) {
-    console.log(`[artwork] network error reaching server: ${err.message}`);
-    throw new Error("Couldn't reach the artwork server. Check your internet connection.");
-  }
+// Candidate covers [{ id, url }] for the picker. May be empty.
+async function fetchArtworkOptionsForName(name) {
+  const data = await request(`/artwork/options?name=${encodeURIComponent(cleanNameForSearch(name))}`);
+  return data ? data.options : [];
+}
 
-  console.log(`[artwork] server responded: ${res.status}`);
-
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Artwork server request failed (${res.status})`);
-
-  const data = await res.json();
-  console.log(`[artwork] result:`, data.ok ? 'found image' : data.error);
-  if (!data.ok) throw new Error(data.error || 'Artwork lookup failed.');
+// Downloads one chosen candidate as a data URL.
+async function fetchArtworkForUrl(imageUrl) {
+  const data = await request(`/artwork/select?url=${encodeURIComponent(imageUrl)}`);
+  if (!data) throw new Error('Could not fetch that cover.');
   return data.image;
 }
 
-module.exports = { fetchArtworkForName };
+module.exports = { fetchArtworkForName, fetchArtworkOptionsForName, fetchArtworkForUrl };

@@ -7,7 +7,7 @@ export default function RecentRow({ games, focusedIndex = 0, zoneActive = false,
 
   return (
     <div className="px-10 pt-2 pb-1 flex-shrink-0">
-      <h2 className="font-body text-xs font-semibold tracking-wide text-muted uppercase mb-2">
+      <h2 className="font-body text-xs font-semibold tracking-wide text-muted mb-2">
         Continue playing
       </h2>
       <div className="flex gap-3 overflow-x-auto">
@@ -21,7 +21,7 @@ export default function RecentRow({ games, focusedIndex = 0, zoneActive = false,
             onFocus={() => onFocusHover && onFocusHover(game.id)}
             onBlur={() => onHover && onHover(null)}
             className={[
-              'group relative flex-shrink-0 w-24 aspect-[3/4] rounded-lg overflow-hidden border transition-colors outline-none',
+              'group relative flex-shrink-0 w-24 aspect-[3/4] rounded-2xl overflow-hidden border transition-colors outline-none',
               zoneActive && focusedIndex === index
                 ? 'border-accent ring-2 ring-ink ring-offset-2 ring-offset-void'
                 : 'border-white/10 hover:border-accent focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-void',
@@ -29,7 +29,7 @@ export default function RecentRow({ games, focusedIndex = 0, zoneActive = false,
             title={game.name}
           >
             {game.image ? (
-              <img src={game.image} alt="" className="w-full h-full object-cover" draggable={false} />
+              <img loading="lazy" decoding="async" src={game.image} alt="" className="w-full h-full object-cover" draggable={false} />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center bg-panel-raised">
                 <span className="font-display text-2xl font-bold text-white/25">

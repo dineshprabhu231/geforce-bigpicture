@@ -30,7 +30,7 @@ They're split up because the SteamGridDB API key has to live somewhere other tha
 
 ## Quick start (local dev)
 
-You need two terminals — one for each half.
+The app starts the backend by itself, so you only need one terminal (plus your key in `backend/.env`). Running the backend separately, as below, is optional. An installed build needs a deployed backend: put `ARTWORK_SERVER_URL=...` in `%APPDATA%\\Big Picture for GeForce NOW\\.env`.
 
 **Terminal 1 — backend:**
 ```bash

@@ -2,13 +2,18 @@
 // (e.g. to point dev builds at a deployed backend instead of localhost:3000)
 // without exporting shell variables. Must run before artworkServer.js is
 // required below, since it reads process.env at module load time.
-require('dotenv').config();
-
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
-const fs = require('fs');
 const path = require('path');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage } = require('electron');
+
+// Read .env from the app folder (source) or the user data folder (installed),
+// not from whatever directory the app happened to be launched from.
+require('dotenv').config({
+  path: path.join(app.isPackaged ? app.getPath('userData') : path.join(__dirname, '..'), '.env'),
+});
+
+const fs = require('fs');
 const { scanSpecificFolder } = require('./shortcutScanner');
-const { fetchArtworkForName } = require('./artworkServer');
+const { fetchArtworkForName, fetchArtworkOptionsForName, fetchArtworkForUrl } = require('./artworkServer');
 const { getStore } = require('./store');
 
 const IMAGE_MIME = {
@@ -36,6 +41,24 @@ function launchedAtStartup() {
   }
 }
 
+// Covers are stored inside library.json, which is re-read often, so keep them
+// small. Formats nativeImage can't decode (e.g. webp) are left as they are.
+function shrink(dataUrl) {
+  if (!dataUrl || dataUrl.length < 200000) return dataUrl;
+  const img = nativeImage.createFromDataURL(dataUrl);
+  if (img.isEmpty()) return dataUrl;
+  const sized = img.getSize().width > 400 ? img.resize({ width: 400, quality: 'good' }) : img;
+  const small = `data:image/jpeg;base64,${sized.toJPEG(85).toString('base64')}`;
+  return small.length < dataUrl.length ? small : dataUrl;
+}
+
+// One-time cleanup of covers saved by earlier versions.
+function shrinkSavedCovers() {
+  const games = store.get('games', []);
+  const next = games.map((g) => (g.image ? { ...g, image: shrink(g.image) } : g));
+  if (next.some((g, i) => g.image !== games[i].image)) store.set('games', next);
+}
+
 function createWindow() {
   const startFullscreen = launchedAtStartup();
 
@@ -44,7 +67,7 @@ function createWindow() {
     height: 800,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#0A0C10',
+    backgroundColor: '#050806',
     autoHideMenuBar: true,
     fullscreen: startFullscreen,
     webPreferences: {
@@ -54,9 +77,19 @@ function createWindow() {
     },
   });
 
+  // Ctrl+Q exits from anywhere.
+  mainWindow.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q') app.quit();
+  });
+  // Deferred so it never delays the first screen.
+  mainWindow.webContents.once('did-finish-load', () => {
+    mainWindow.focus(); // controllers are only read by a focused window
+    setTimeout(shrinkSavedCovers, 1500);
+  });
+
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    if (process.env.OPEN_DEVTOOLS) mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
@@ -200,7 +233,7 @@ ipcMain.handle('library:setImage', async (_e, id) => {
   const mime = IMAGE_MIME[ext] || 'image/png';
   const dataUrl = `data:${mime};base64,${fs.readFileSync(imgPath).toString('base64')}`;
 
-  const games = store.get('games', []).map((g) => (g.id === id ? { ...g, image: dataUrl } : g));
+  const games = store.get('games', []).map((g) => (g.id === id ? { ...g, image: shrink(dataUrl) } : g));
   store.set('games', games);
   return games;
 });
@@ -273,25 +306,6 @@ ipcMain.handle('settings:setAutoLaunch', (_e, enabled) => {
   return store.get('autoLaunch', false);
 });
 
-// Appearance + controller-mapping + vibration preferences. Stored as a
-// single object so the renderer can read/write it in one round trip; merged
-// shallowly (one level deep) with whatever's already saved so a settings
-// panel that only knows about, say, `font` doesn't clobber `vibration`.
-const DEFAULT_PREFS = {
-  font: 'default',
-  controllerMap: { activate: 0, secondary: 2, tertiary: 3, back: 1 },
-  vibration: { enabled: true, weakMagnitude: 1, strongMagnitude: 1 },
-};
-
-ipcMain.handle('settings:getPrefs', () => ({ ...DEFAULT_PREFS, ...store.get('prefs', DEFAULT_PREFS) }));
-
-ipcMain.handle('settings:setPrefs', (_e, prefs) => {
-  const current = { ...DEFAULT_PREFS, ...store.get('prefs', DEFAULT_PREFS) };
-  const next = { ...current, ...prefs };
-  store.set('prefs', next);
-  return next;
-});
-
 // ---- IPC: window -----------------------------------------------------
 
 // Lets the renderer request real OS-level fullscreen — used to jump into
@@ -315,8 +329,47 @@ ipcMain.handle('library:fetchArtwork', async (_e, id) => {
   if (!game) return { ok: false, error: 'Game not found', games };
 
   try {
-    const image = await fetchArtworkForName(game.name);
+    const image = shrink(await fetchArtworkForName(game.name));
     if (!image) return { ok: false, error: `No artwork found for "${game.name}".`, games };
+    const updated = games.map((g) => (g.id === id ? { ...g, image } : g));
+    store.set('games', updated);
+    return { ok: true, games: updated };
+  } catch (err) {
+    return { ok: false, error: err.message, games };
+  }
+});
+
+// Returns a short list of candidate covers for the person to choose from
+// visually, instead of committing to whichever one the auto-fetch above
+// happens to pick. Doesn't touch the stored game at all — selection happens
+// in library:chooseArtwork below, once they've actually picked one.
+ipcMain.handle('library:fetchArtworkOptions', async (_e, id) => {
+  const games = store.get('games', []);
+  const game = games.find((g) => g.id === id);
+  if (!game) return { ok: false, error: 'Game not found', options: [] };
+
+  try {
+    const options = await fetchArtworkOptionsForName(game.name);
+    if (options.length === 0) {
+      return { ok: false, error: `No covers found for "${game.name}".`, options: [] };
+    }
+    return { ok: true, options };
+  } catch (err) {
+    return { ok: false, error: err.message, options: [] };
+  }
+});
+
+// Commits one specific cover (its SteamGridDB CDN url, as returned by
+// library:fetchArtworkOptions) as this game's artwork — downloads it,
+// converts it to the same stored data-URL format as every other artwork
+// path, and saves it.
+ipcMain.handle('library:chooseArtwork', async (_e, id, imageUrl) => {
+  const games = store.get('games', []);
+  const game = games.find((g) => g.id === id);
+  if (!game) return { ok: false, error: 'Game not found', games };
+
+  try {
+    const image = shrink(await fetchArtworkForUrl(imageUrl));
     const updated = games.map((g) => (g.id === id ? { ...g, image } : g));
     store.set('games', updated);
     return { ok: true, games: updated };
@@ -336,7 +389,7 @@ ipcMain.handle('library:fetchAllArtwork', async () => {
   for (const game of games) {
     if (game.image) continue;
     try {
-      const image = await fetchArtworkForName(game.name);
+      const image = shrink(await fetchArtworkForName(game.name));
       if (image) {
         games = games.map((g) => (g.id === game.id ? { ...g, image } : g));
         store.set('games', games);

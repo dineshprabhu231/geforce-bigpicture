@@ -16,7 +16,7 @@ export default function GameTile({ game, focused, fetchingArt, onSelect, onSetIm
   return (
     <div
       className={[
-        'group relative flex-shrink-0 w-44 aspect-[3/4] rounded-xl overflow-hidden transition-transform duration-150',
+        'group relative flex-shrink-0 w-48 aspect-[3/4] rounded-2xl ring-1 ring-white/10 overflow-hidden transition-transform duration-150',
         focused ? 'tile-focused shadow-focus z-10' : 'shadow-md shadow-black/40',
       ].join(' ')}
     >
@@ -28,7 +28,7 @@ export default function GameTile({ game, focused, fetchingArt, onSelect, onSetIm
         style={game.image ? undefined : { background: gradient }}
       >
         {game.image ? (
-          <img src={game.image} alt="" className="w-full h-full object-cover" draggable={false} />
+          <img loading="lazy" decoding="async" src={game.image} alt="" className="w-full h-full object-cover" draggable={false} />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center">
             <span className="font-display text-6xl font-bold text-white/25">{initial}</span>
@@ -48,27 +48,27 @@ export default function GameTile({ game, focused, fetchingArt, onSelect, onSetIm
           onClick={(e) => { e.stopPropagation(); onFetchArtwork(); }}
           tabIndex={-1}
           title="Auto-fetch artwork (SteamGridDB)"
-          className="w-6 h-6 rounded-full bg-black/60 hover:bg-accent hover:text-black text-ink text-xs flex items-center justify-center"
+          className="icon-btn"
         >
-          🔍
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
         </button>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onSetImage(); }}
           tabIndex={-1}
           title="Set artwork manually"
-          className="w-6 h-6 rounded-full bg-black/60 hover:bg-accent hover:text-black text-ink text-xs flex items-center justify-center"
+          className="icon-btn"
         >
-          🖼
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4" /></svg>
         </button>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onEditTags(); }}
           tabIndex={-1}
           title="Edit collections/tags"
-          className="w-6 h-6 rounded-full bg-black/60 hover:bg-accent hover:text-black text-ink text-xs flex items-center justify-center"
+          className="icon-btn"
         >
-          🏷
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 12V3h9l9 9-9 9zM8 8h.01" /></svg>
         </button>
       </div>
 
@@ -77,9 +77,9 @@ export default function GameTile({ game, focused, fetchingArt, onSelect, onSetIm
         onClick={(e) => { e.stopPropagation(); onRemove(); }}
         tabIndex={-1}
         title="Remove from list"
-        className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/60 hover:bg-red-600 text-ink text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100"
+        className="absolute top-2 right-2 icon-btn danger opacity-0 group-hover:opacity-100 focus:opacity-100"
       >
-        ✕
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
 
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pt-8 pb-3 pointer-events-none">

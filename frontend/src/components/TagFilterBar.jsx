@@ -15,7 +15,7 @@ export default function TagFilterBar({ tags, activeTag, onSelect, zoneActive, fo
         type="button"
         onClick={() => onSelect(null)}
         className={[
-          'text-xs font-body px-3 py-1.5 rounded-full border transition-colors flex-shrink-0',
+          'text-sm font-body font-semibold px-4 py-1.5 rounded-full border transition-colors flex-shrink-0',
           activeTag === null
             ? 'bg-accent text-black border-accent font-medium'
             : 'bg-panel-raised text-muted border-white/10 hover:border-accent hover:text-ink',
@@ -30,7 +30,7 @@ export default function TagFilterBar({ tags, activeTag, onSelect, zoneActive, fo
           type="button"
           onClick={() => onSelect(tag)}
           className={[
-            'text-xs font-body px-3 py-1.5 rounded-full border transition-colors flex-shrink-0',
+            'text-sm font-body font-semibold px-4 py-1.5 rounded-full border transition-colors flex-shrink-0',
             activeTag === tag
               ? 'bg-accent text-black border-accent font-medium'
               : 'bg-panel-raised text-muted border-white/10 hover:border-accent hover:text-ink',

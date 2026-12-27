@@ -5,13 +5,14 @@ import RecentRow from './components/RecentRow.jsx';
 import TagFilterBar from './components/TagFilterBar.jsx';
 import TagEditor from './components/TagEditor.jsx';
 import ControlHints from './components/ControlHints.jsx';
+import LogoMark from './components/LogoMark.jsx';
 import EmptyState from './components/EmptyState.jsx';
 import SettingsPanel from './components/SettingsPanel.jsx';
 import LaunchOverlay from './components/LaunchOverlay.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
+import ArtworkPicker from './components/ArtworkPicker.jsx';
 import { useGamepadNavigation } from './hooks/useGamepadNavigation.js';
-import { detectPadType, setRumbleConfig, DEFAULT_CONTROLLER_MAP } from './utils/gamepad.js';
-import { applyFont } from './utils/fonts.js';
+import { detectPadType } from './utils/gamepad.js';
 import {
   playLaunchSound,
   playFavoriteSound,
@@ -39,13 +40,7 @@ export default function App() {
   const [launchingGame, setLaunchingGame] = useState(null); // { name } while GFN is starting up
   const [autoLaunch, setAutoLaunch] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  // Appearance/controller/vibration preferences — loaded from disk on
-  // mount, applied immediately, and re-saved whenever Settings changes them.
-  const [prefs, setPrefsState] = useState({
-    font: 'default',
-    controllerMap: DEFAULT_CONTROLLER_MAP,
-    vibration: { enabled: true, weakMagnitude: 1, strongMagnitude: 1 },
-  });
+  const [confirmExit, setConfirmExit] = useState(false);
   const [fetchingArtId, setFetchingArtId] = useState(null);
   const [fetchingAll, setFetchingAll] = useState(false);
   const [artworkNotice, setArtworkNotice] = useState(null);
@@ -53,6 +48,9 @@ export default function App() {
   const [activeTag, setActiveTag] = useState(null);
   const [tagEditorIndex, setTagEditorIndex] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(null); // { id, name } while the remove dialog is open
+  const [artworkPickerIndex, setArtworkPickerIndex] = useState(null); // visibleGames index while the cover picker is open
+  const [artworkOptions, setArtworkOptions] = useState(null); // null = loading, [] = none found, [{id,url}] = results
+  const [artworkOptionsError, setArtworkOptionsError] = useState(null);
   const [hoveredId, setHoveredId] = useState(null);
   const [gamepadToast, setGamepadToast] = useState(null); // { kind: 'connected'|'disconnected', label }
   const [cursorVisible, setCursorVisible] = useState(true);
@@ -102,40 +100,8 @@ export default function App() {
     // library. "Rescan" only re-checks a folder once one's been imported.
     loadLibrary();
     bridge.getAutoLaunch().then(setAutoLaunch);
-    bridge.getPrefs?.().then((saved) => {
-      if (!saved) return;
-      setPrefsState(saved);
-      applyFont(saved.font);
-      setRumbleConfig({
-        enabled: saved.vibration?.enabled ?? true,
-        weak: saved.vibration?.weakMagnitude ?? 1,
-        strong: saved.vibration?.strongMagnitude ?? 1,
-      });
-    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Persists a partial preferences update (merged with what's already
-  // saved) and immediately applies its visible/tactile effects — called
-  // from the Settings panel any time a font, mapping, or vibration control
-  // changes, so there's no separate "Save" step.
-  const updatePrefs = useCallback(
-    async (partial) => {
-      const next = { ...prefs, ...partial };
-      setPrefsState(next);
-      if (partial.font) applyFont(partial.font);
-      if (partial.vibration) {
-        setRumbleConfig({
-          enabled: next.vibration.enabled,
-          weak: next.vibration.weakMagnitude,
-          strong: next.vibration.strongMagnitude,
-        });
-      }
-      const saved = await bridge.setPrefs?.(next);
-      if (saved) setPrefsState(saved);
-    },
-    [prefs, bridge]
-  );
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
@@ -225,6 +191,45 @@ export default function App() {
     },
     [visibleGames, bridge, applyGames]
   );
+
+  // "Set artwork" now opens a picker instead of going straight to the file
+  // dialog: fetch a handful of candidate covers from SteamGridDB and let the
+  // person choose visually, with "Browse file…" still there as a fallback
+  // for games it can't find or when they want something custom.
+  const openArtworkPicker = useCallback(
+    (index) => {
+      const game = visibleGames[index];
+      if (!game) return;
+      setArtworkPickerIndex(index);
+      setArtworkOptions(null);
+      setArtworkOptionsError(null);
+      bridge.fetchArtworkOptions(game.id).then((result) => {
+        setArtworkOptions(result.options || []);
+        if (!result.ok) setArtworkOptionsError(result.error);
+      });
+    },
+    [visibleGames, bridge]
+  );
+
+  const chooseArtwork = useCallback(
+    async (url) => {
+      const game = visibleGames[artworkPickerIndex];
+      setArtworkPickerIndex(null);
+      if (!game) return;
+      const result = await bridge.chooseArtwork(game.id, url);
+      if (result.games) applyGames(result.games, game.id);
+      if (!result.ok) setArtworkNotice(result.error);
+    },
+    [visibleGames, artworkPickerIndex, bridge, applyGames]
+  );
+
+  const browseFileForArtwork = useCallback(() => {
+    const index = artworkPickerIndex;
+    setArtworkPickerIndex(null);
+    if (index !== null) setImage(index);
+  }, [artworkPickerIndex, setImage]);
+
+  const closeArtworkPicker = useCallback(() => setArtworkPickerIndex(null), []);
 
   const fetchArtwork = useCallback(
     async (index) => {
@@ -326,6 +331,7 @@ export default function App() {
   const addShortcutHIdx = hIdx++;
   const fetchArtHIdx = missingArtCount > 0 ? hIdx++ : -1;
   const settingsHIdx = hIdx++;
+  const exitHIdx = hIdx++;
   const headerCount = hIdx;
 
   const onHeaderActivate = useCallback(
@@ -336,8 +342,9 @@ export default function App() {
       if (i === addShortcutHIdx) { addManual(); return; }
       if (i === fetchArtHIdx) { fetchAllArtwork(); return; }
       if (i === settingsHIdx) { setShowSettings(true); return; }
+      if (i === exitHIdx) { setConfirmExit(true); return; }
     },
-    [searchHIdx, rescanHIdx, importHIdx, addShortcutHIdx, fetchArtHIdx, settingsHIdx, rescan, addFolder, addManual, fetchAllArtwork]
+    [searchHIdx, rescanHIdx, importHIdx, addShortcutHIdx, fetchArtHIdx, settingsHIdx, exitHIdx, rescan, addFolder, addManual, fetchAllArtwork]
   );
 
   const onFilterActivate = useCallback(
@@ -372,7 +379,7 @@ export default function App() {
 
   // Any open modal owns input by itself (via useModalNav), so the main
   // header/filters/grid navigation pauses entirely while one is up.
-  const anyModalOpen = showSettings || tagEditorIndex !== null || confirmRemove !== null;
+  const anyModalOpen = confirmExit || showSettings || tagEditorIndex !== null || confirmRemove !== null || artworkPickerIndex !== null;
 
   const {
     zone,
@@ -395,14 +402,13 @@ export default function App() {
     disabled: anyModalOpen,
     onGridActivate: launchGame,
     onGridSecondary: toggleFavorite,
-    onGridTertiary: setImage,
+    onGridTertiary: openArtworkPicker,
     onGridRemove: requestRemove,
-    onRecentActivate: (index) => {
-      const recentGame = recentGames[index];
-      if (!recentGame) return;
-      const gridIdx = visibleGames.findIndex((game) => game.id === recentGame.id);
-      if (gridIdx !== -1) {
-        setGridIndex(gridIdx);
+    onRecentActivate: (id) => {
+      const index = visibleGames.findIndex((game) => game.id === id);
+      if (index !== -1) {
+        setGridIndex(index);
+        setHoveredId(id);
         setZone('grid');
       }
     },
@@ -411,7 +417,6 @@ export default function App() {
     onControllerInput: handleControllerInput,
     onGamepadConnect: handleGamepadConnect,
     onGamepadDisconnect: handleGamepadDisconnect,
-    buttonMap: prefs.controllerMap,
   });
 
   // Keep the ref in sync so applyGames always knows which game was focused,
@@ -419,16 +424,6 @@ export default function App() {
   useEffect(() => {
     focusedGameIdRef.current = visibleGames[gridIndex]?.id ?? null;
   });
-
-  // `hoveredId` exists purely to preview a game's art while the mouse sits
-  // over a *different* tile than the current focus (e.g. hovering the
-  // Continue Playing row without committing to it). The moment the actual
-  // grid focus moves — via keyboard, gamepad, a click, or selecting from
-  // Continue Playing — that preview is stale and should stop overriding the
-  // banner, which is why this drops it back to null on every focus change.
-  useEffect(() => {
-    setHoveredId(null);
-  }, [gridIndex]);
 
   // Keep the focused tile scrolled into view, horizontally centered
   useEffect(() => {
@@ -493,35 +488,18 @@ export default function App() {
 
       {gamepadToast && (
         <div className="fixed top-6 right-6 z-50 toast-in px-4 py-2.5 rounded-lg bg-panel-raised border border-white/10 shadow-xl text-sm font-body flex items-center gap-2">
-          <svg viewBox="0 0 24 24" fill="none" className={['w-4 h-4 flex-shrink-0', gamepadToast.kind === 'connected' ? 'text-accent' : 'text-muted'].join(' ')} aria-hidden>
-            {gamepadToast.kind === 'connected' ? (
-              <path
-                d="M7 8h3M8.5 6.5v3M14.5 9.5h.01M17 7.5h.01M5.5 8c-1.4 0-2.6 1-2.9 2.4l-1 4.6c-.3 1.4.8 2.7 2.2 2.7.6 0 1.2-.3 1.6-.7l1.6-1.8c.4-.5 1-.7 1.6-.7h6.8c.6 0 1.2.2 1.6.7l1.6 1.8c.4.5 1 .7 1.6.7 1.4 0 2.5-1.3 2.2-2.7l-1-4.6C20.1 9 18.9 8 17.5 8"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : (
-              <path
-                d="M12 9v4m0 3h.01M10.3 4.4 2.7 17.5c-.6 1 .1 2.3 1.3 2.3h16c1.2 0 1.9-1.3 1.3-2.3L13.7 4.4c-.6-1-2-1-2.6 0Z"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-          </svg>
+          <span aria-hidden>{gamepadToast.kind === 'connected' ? '🎮' : '⚠️'}</span>
           <span className={gamepadToast.kind === 'connected' ? 'text-ink' : 'text-muted'}>{gamepadToast.label}</span>
         </div>
       )}
 
       <div className="relative z-10 h-full flex flex-col">
-      <header className="flex items-center justify-between px-10 py-6 flex-shrink-0 gap-4">
-        <h1 className="font-display text-2xl font-bold tracking-wide flex-shrink-0">
+      <header className="flex items-center justify-between flex-wrap px-10 py-6 flex-shrink-0 gap-4">
+        <h1 className="font-display text-2xl font-bold tracking-wide flex-shrink-0 flex items-center gap-3">
+          <LogoMark />
           Big Picture <span className="text-accent">for GeForce NOW</span>
         </h1>
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center justify-end flex-wrap gap-3 ml-auto">
           {showSearch && (
             <input
               ref={searchInputRef}
@@ -545,7 +523,7 @@ export default function App() {
           <button
             onClick={addFolder}
             disabled={scanning}
-            className={headerBtnClass(zone === 'header' && headerIndex === importHIdx)}
+            className={`${headerBtnClass(zone === 'header' && headerIndex === importHIdx)} btn-primary`}
           >
             + Import folder
           </button>
@@ -573,6 +551,13 @@ export default function App() {
             ].join(' ')}
           >
             ⚙
+          </button>
+          <button
+            onClick={() => setConfirmExit(true)}
+            title="Exit app (Ctrl+Q)"
+            className={`${headerBtnClass(zone === 'header' && headerIndex === exitHIdx)} !bg-red-600 !border-red-500 !text-white`}
+          >
+            ⏻ Exit app
           </button>
         </div>
       </header>
@@ -617,6 +602,7 @@ export default function App() {
               const index = visibleGames.findIndex((game) => game.id === id);
               if (index !== -1) {
                 setGridIndex(index);
+                setHoveredId(id);
                 setZone('grid');
               }
             }}
@@ -640,7 +626,7 @@ export default function App() {
                 setGridIndex(i);
                 launchGame(i);
               }}
-              onSetImage={setImage}
+              onSetImage={openArtworkPicker}
               onFetchArtwork={fetchArtwork}
               onEditTags={setTagEditorIndex}
               onRemove={requestRemove}
@@ -654,10 +640,23 @@ export default function App() {
 
       <ControlHints
         inputMethod={inputMethod}
+        gameName={focusedGame?.name}
         zone={zone}
         gamepadConnected={gamepadConnected}
-        buttonMap={prefs.controllerMap}
       />
+
+      {confirmExit && (
+        <ConfirmModal
+          title="Exit the app?"
+          message="This closes Big Picture. Your library is already saved."
+          confirmLabel="Exit"
+          cancelLabel="Stay"
+          destructive
+          onConfirm={quitApp}
+          onCancel={() => setConfirmExit(false)}
+          onControllerInput={handleControllerInput}
+        />
+      )}
 
       {showSettings && (
         <SettingsPanel
@@ -666,9 +665,6 @@ export default function App() {
           onClose={() => setShowSettings(false)}
           onQuit={quitApp}
           onControllerInput={handleControllerInput}
-          prefs={prefs}
-          onUpdatePrefs={updatePrefs}
-          inputMethod={inputMethod}
         />
       )}
 
@@ -698,6 +694,18 @@ export default function App() {
           destructive
           onConfirm={confirmRemoveGame}
           onCancel={cancelRemove}
+          onControllerInput={handleControllerInput}
+        />
+      )}
+
+      {artworkPickerIndex !== null && visibleGames[artworkPickerIndex] && (
+        <ArtworkPicker
+          game={visibleGames[artworkPickerIndex]}
+          options={artworkOptions}
+          error={artworkOptionsError}
+          onChoose={chooseArtwork}
+          onBrowseFile={browseFileForArtwork}
+          onClose={closeArtworkPicker}
           onControllerInput={handleControllerInput}
         />
       )}
